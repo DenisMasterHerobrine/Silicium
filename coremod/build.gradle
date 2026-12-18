@@ -1,0 +1,30 @@
+// Must not reference Silicium's or Minecraft's classes
+plugins {
+    id 'java-library'
+}
+
+group = mod_group_id
+version = mod_version
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+repositories {
+    maven { url = 'https://maven.neoforged.net/releases' }
+    mavenCentral()
+}
+
+dependencies {
+    compileOnly("net.neoforged.fancymodloader:loader:4.0.44") { transitive = false }
+    compileOnly("cpw.mods:modlauncher:11.0.5") { transitive = false }
+    compileOnly("cpw.mods:securejarhandler:3.0.8") { transitive = false }
+    compileOnly "org.ow2.asm:asm-tree:9.7.1"
+    compileOnly "org.slf4j:slf4j-api:2.0.9"
+}
+
+jar {
+    archiveBaseName = 'silicium-coremod'
+    manifest {
+        attributes('FMLModType': 'LIBRARY', 'Automatic-Module-Name': 'silicium.coremod',
+                'Implementation-Version': project.version)
+    }
+}

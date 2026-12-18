@@ -1,0 +1,183 @@
+plugins {
+    id 'java-library'
+    id 'maven-publish'
+    id 'idea'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+
+version = mod_version
+group = mod_group_id
+
+repositories {
+    mavenLocal()
+}
+
+base {
+    archivesName = mod_id
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = project.neo_version
+
+    runs {
+        client {
+            client()
+
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+
+        server {
+            server()
+            programArgument '--nogui'
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+
+        gameTestServer {
+            type = "gameTestServer"
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+
+        benchClient {
+            client()
+            systemProperty 'neoforge.enableGameTest', 'false'
+            gameDirectory = project.file((project.findProperty('silicium.benchDir') ?: 'run-bench').toString())
+            jvmArguments.addAll benchHeapArgs()
+            benchProperties().each { key, value -> systemProperty key, value }
+            disableIdeRun()
+        }
+
+        benchServer {
+            server()
+            systemProperty 'neoforge.enableGameTest', 'false'
+            programArgument '--nogui'
+            gameDirectory = project.file((project.findProperty('silicium.benchServerDir') ?: 'run-bench-server').toString())
+            jvmArguments.addAll benchHeapArgs()
+            benchProperties().each { key, value -> systemProperty key, value }
+            disableIdeRun()
+        }
+
+        data {
+            data()
+
+            programArguments.addAll '--mod', project.mod_id, '--all', '--output', file('src/generated/resources/').getAbsolutePath(), '--existing', file('src/main/resources/').getAbsolutePath()
+        }
+
+        configureEach {
+            systemProperty 'forge.logging.markers', 'REGISTRIES'
+
+            logLevel = name.startsWith('bench') ? org.slf4j.event.Level.INFO : org.slf4j.event.Level.DEBUG
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+def benchHeapArgs() {
+    def xmx = (project.findProperty('silicium.benchXmx') ?: '6G').toString()
+    def extra = (project.findProperty('silicium.jvmArgs') ?: '').toString().split(' ').findAll { !it.isBlank() }
+    def regionSize = project.findProperty('silicium.regionSize')
+    if (regionSize != null) {
+        extra += '-XX:G1HeapRegionSize=' + regionSize
+    }
+    if ((project.findProperty('silicium.nmt') ?: 'false').toString().toBoolean()) {
+        extra += '-XX:NativeMemoryTracking=summary'
+    }
+    if ((project.findProperty('silicium.fixedHeap') ?: 'false').toString().toBoolean()) {
+        return ['-Xms' + xmx, '-Xmx' + xmx, '-XX:+AlwaysPreTouch'] + extra
+    }
+    // -Xms must not exceed -Xmx when testing small heaps
+    def megabytes = xmx.toUpperCase().endsWith('G') ? (xmx[0..-2] as BigDecimal) * 1024 : (xmx.replaceAll('[^0-9]', '') as BigDecimal)
+    return ['-Xms' + (megabytes < 1024 ? xmx : '1G'), '-Xmx' + xmx] + extra
+}
+
+def benchProperties() {
+    def properties = [
+            'silicium.benchmark'         : 'true',
+            'silicium.benchmark.exit'    : 'true',
+            'silicium.benchmark.heapdump': (project.findProperty('silicium.heapdump') ?: 'false').toString(),
+            'silicium.benchmark.selftest': (project.findProperty('silicium.selftest') ?: 'true').toString(),
+            'silicium.benchmark.nmt'     : (project.findProperty('silicium.nmt') ?: 'false').toString(),
+            'silicium.disableAll'        : (project.findProperty('silicium.baseline') ?: 'false').toString(),
+            'production'                  : 'true',
+    ]
+    ['play', 'label', 'settleSeconds', 'peakProbe', 'heapdumpAt', 'heapdumpPhase', 'jfr', 'keepJfr', 'reload'].each { name ->
+        def value = project.findProperty('silicium.' + name)
+        if (value != null) {
+            properties['silicium.benchmark.' + name] = value.toString()
+        }
+    }
+    def lowRamMode = project.findProperty('silicium.lowRamMode')
+    if (lowRamMode != null) {
+        properties['silicium.memory.lowRamMode'] = lowRamMode.toString()
+    }
+    return properties
+}
+
+sourceSets.main.resources { srcDir 'src/generated/resources' }
+
+// Development runs do not read nested jars: the coremod jar is copied into the run's mods folder instead
+dependencies {
+    jarJar(project(':coremod'))
+}
+
+def installCoremod(String taskName, String gameDir) {
+    return tasks.register(taskName, Copy) {
+        from(project(':coremod').tasks.named('jar'))
+        into(project.file(gameDir + '/mods'))
+        rename { 'silicium-coremod.jar' }
+    }
+}
+
+def installClientCoremod = installCoremod('installClientCoremod', 'run')
+def installBenchCoremod = installCoremod('installBenchCoremod', (findProperty('silicium.benchDir') ?: 'run-bench').toString())
+def installBenchServerCoremod = installCoremod('installBenchServerCoremod', (findProperty('silicium.benchServerDir') ?: 'run-bench-server').toString())
+tasks.matching { it.name == 'runClient' }.configureEach { dependsOn installClientCoremod }
+tasks.matching { it.name == 'runBenchClient' }.configureEach { dependsOn installBenchCoremod }
+tasks.matching { it.name == 'runBenchServer' }.configureEach { dependsOn installBenchServerCoremod }
+
+var generateModMetadata = tasks.register("generateModMetadata", ProcessResources) {
+    var replaceProperties = [minecraft_version      : minecraft_version,
+                             minecraft_version_range: minecraft_version_range,
+                             neo_version            : neo_version,
+                             neo_version_range      : neo_version_range,
+                             loader_version_range   : loader_version_range,
+                             mod_id                 : mod_id,
+                             mod_name               : mod_name,
+                             mod_license            : mod_license,
+                             mod_version            : mod_version,
+                             mod_authors            : mod_authors,
+                             mod_description        : mod_description]
+    inputs.properties replaceProperties
+    expand replaceProperties
+    from "src/main/templates"
+    into "build/generated/sources/modMetadata"
+}
+
+sourceSets.main.resources.srcDir generateModMetadata
+neoForge.ideSyncTask generateModMetadata
+
+publishing {
+    publications {
+        register('mavenJava', MavenPublication) {
+            from components.java
+        }
+    }
+    repositories {
+        maven {
+            url "file://${project.projectDir}/repo"
+        }
+    }
+}
+
+idea {
+    module {
+        downloadSources = true
+        downloadJavadoc = true
+    }
+}
