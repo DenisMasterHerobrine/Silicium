@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "${mod_id}",
+  "version": "${mod_version}",
+  "name": "${mod_name} (part for Minecraft ${minecraft_version}, not used on other versions)",
+  "description": "${mod_description}",
+  "authors": ["${mod_authors}"],
+  "license": "${mod_license}",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.denismasterherobrine.silicium.Silicium"],
+    "client": ["dev.denismasterherobrine.silicium.client.SiliciumClient"]
+  },
+  "mixins": ["silicium.mixins.json"],
+  "accessWidener": "silicium.accesswidener",
+  "depends": {
+    "fabricloader": ">=${fabric_loader_minimum}",
+    "minecraft": "${minecraft_version}",
+    "java": ">=${java_version}"
+  }
+}

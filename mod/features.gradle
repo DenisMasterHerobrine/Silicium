@@ -1,0 +1,129 @@
+// Which mixins and classes a target does not get. silicium.mixins.json lists all of them.
+def minecraft = stonecutter.current.version
+def loader = stonecutter.current.project.substring(minecraft.length() + 1)
+def matches = { String predicate -> stonecutter.eval(minecraft, predicate) }
+
+def mixins = [] as List<String>
+def classes = [] as List<String>
+
+if (loader != 'fabric') {
+    // Fabric has no events of its own for these; NeoForge and Forge do.
+    mixins += ['fabric.*']
+    classes += ['client/FabricCommands']
+}
+if (!(minecraft == '1.21.1' && loader == 'neoforge')) {
+    // Modules for other mods: written for their Minecraft 1.21.1 versions on NeoForge.
+    mixins += ['azurelib', 'azurelibassets', 'confluence', 'continuity', 'extrasounds', 'geckolib', 'geckolibassets', 'kubejsstudio', 'modernfix',
+               'moreculling', 'sable', 'tacz', 'zeta'].collect { "compat.${it}.*".toString() }
+}
+if (matches('<1.21.1')) {
+    // Items have no components yet, and KubeJS no web server.
+    mixins += ['compat.jei.*', 'compat.kubejs.*', 'share.ItemEnchantmentsMixin']
+    classes += ['compat/jei/*', 'compat/kubejs/*']
+}
+if (!(minecraft == '1.21.1' && loader == 'neoforge')) {
+    classes += ['annihilator', 'athena', 'azurelib', 'confluence', 'continuity', 'eclipticseasons', 'extrasounds', 'fusion', 'ga2', 'geckolib',
+                'hammerlib', 'kubejsstudio', 'modernfix', 'moreculling', 'owo', 'sable', 'tacz', 'zeta'].collect { "compat/${it}/*".toString() }
+    classes += ['asset/*', 'model/*']
+    mixins += ['model.*', 'probe.ModelBakeryProbeMixin', 'probe.ModelManagerProbeMixin']
+}
+if (matches('<1.21.1') || minecraft == '1.21.1' && loader != 'neoforge') {
+    mixins += ['prune.*']
+    classes += ['prune/*', 'api/*']
+} else if (minecraft == '1.21.1') {
+    mixins += ['prune.ModelFilesAccess', 'prune.ModelFilesPruneMixin']
+    classes += ['prune/UnparsedModels']
+} else {
+    // Since 1.21.4 the game itself only bakes models something names, and reads no blockstate file of an unknown block.
+    mixins += ['prune.ModelBakerImplPruneMixin', 'prune.ModelManagerPruneMixin']
+    classes += ['prune/BakeContext']
+}
+if (matches('<1.21.11')) {
+    // Atlases belong to the model manager, and sprites have no border.
+    mixins += ['prune.AtlasManagerPruneMixin', 'prune.PreparationsPruneMixin', 'prune.StitcherAccess']
+} else {
+    mixins += ['prune.StitchResultMixin']
+}
+if (minecraft != '1.21.1') {
+    mixins += ['registry.*']
+    classes += ['registry/*']
+}
+if (matches('>=1.21.5')) {
+    mixins += ['quad.*', 'reload.*', 'vertex.*', 'compat.ferritecore.*']
+    classes += ['quad/*', 'vertex/*', 'compat/ferritecore/*']
+}
+if (minecraft == '1.21.1') {
+    mixins += ['recipe.RecipePayloadMixin', 'recipe.RecipeReceiverMixin']
+} else {
+    // 1.20.1 hands its own recipes over without a copy; since 1.21.2 the loaders send them to the mods that ask for them.
+    mixins += ['recipe.ClientPacketListenerMixin', 'recipe.RecipePacketMixin']
+    if (matches('<1.21.4') || loader == 'fabric' && matches('<1.21.11')) {
+        mixins += ['recipe.RecipePayloadMixin', 'recipe.RecipeReceiverMixin']
+        classes += ['recipe/WatchedRegistries']
+    }
+}
+if (matches('>=26.2')) {
+    // The language is no longer handed to I18n.
+    mixins += ['language.I18nAccess']
+}
+if (matches('>=1.21.4')) {
+    // Ingredients no longer keep item stacks.
+    mixins += ['ingredient.*', 'probe.RecipeManagerProbeMixin']
+}
+if (loader == 'forge' || loader == 'neoforge' && matches('<1.21.9')) {
+    classes += ['lambda/LambdaPatching', 'lambda/LambdaSites']
+}
+if (matches('<1.21.11')) {
+    // Sprites are copied into the atlas one by one, without a texture of their own.
+    mixins += ['upload.*', 'animation.*']
+    classes += ['animation/*']
+    // The faces of entity models were not records.
+    mixins += ['entitymodel.*']
+    classes += ['share/PolygonSharing']
+}
+if (matches('>=1.21.5')) {
+    // Textures are created by the graphics device now.
+    mixins += ['gltexture.*']
+    classes += ['atlas/TextureClear']
+}
+
+ext.siliciumMixinsLeftOut = mixins
+
+if (!(loader == 'forge' || loader == 'neoforge' && minecraft != '1.21.1')) {
+    classes += ['bakery/*']
+}
+
+def root = '**/dev/denismasterherobrine/silicium/'
+stonecutter.files.disable(true, mixins.collect { root + 'mixin/' + (it.endsWith('.*') ? it[0..-3].replace('.', '/') + '/**' : it.replace('.', '/') + '.java') }
+        + classes.collect { root + it + (it.endsWith('*') ? '' : '.java') })
+
+// Benchmark switches: docs/code/build.md.
+def switches = { String name -> providers.gradleProperty('silicium.' + name).getOrNull() }
+ext.siliciumBench = [
+        heapArgs  : {
+            def xmx = switches('benchXmx') ?: '6G'
+            def extra = (switches('jvmArgs') ?: '').split(' ').findAll { !it.isBlank() }
+            if (switches('regionSize') != null) extra += '-XX:G1HeapRegionSize=' + switches('regionSize')
+            if (switches('nmt') == 'true') extra += '-XX:NativeMemoryTracking=summary'
+            if (switches('fixedHeap') == 'true') return ['-Xms' + xmx, '-Xmx' + xmx, '-XX:+AlwaysPreTouch'] + extra
+            // -Xms must not exceed -Xmx when testing small heaps
+            def megabytes = xmx.toUpperCase().endsWith('G') ? (xmx[0..-2] as BigDecimal) * 1024 : (xmx.replaceAll('[^0-9]', '') as BigDecimal)
+            return ['-Xms' + (megabytes < 1024 ? xmx : '1G'), '-Xmx' + xmx] + extra
+        },
+        flags     : {
+            def values = [
+                    'silicium.benchmark'         : 'true',
+                    'silicium.benchmark.exit'    : 'true',
+                    'silicium.benchmark.heapdump': switches('heapdump') ?: 'false',
+                    'silicium.benchmark.selftest': switches('selftest') ?: 'true',
+                    'silicium.benchmark.nmt'     : switches('nmt') ?: 'false',
+                    'silicium.disableAll'        : switches('baseline') ?: 'false',
+                    'production'                  : 'true'
+            ]
+            ['play', 'label', 'settleSeconds', 'worldSeconds', 'peakProbe', 'heapdumpAt', 'heapdumpPhase', 'jfr', 'keepJfr', 'reload'].each { name ->
+                if (switches(name) != null) values['silicium.benchmark.' + name] = switches(name)
+            }
+            if (switches('lowRamMode') != null) values['silicium.memory.lowRamMode'] = switches('lowRamMode')
+            return values
+        }
+]

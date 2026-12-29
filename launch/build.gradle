@@ -1,0 +1,71 @@
+plugins {
+    id 'java-library'
+}
+
+version = mod_version
+group = mod_group_id
+
+// Java 17 class files (Minecraft 1.20.1), but NeoForge's loader classes need a newer compiler.
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.neoforged.net/releases' }
+    maven { url = 'https://maven.minecraftforge.net/' }
+}
+
+// main: shared code and the locator for NeoForge. forge: the locator for Forge 1.20.1.
+sourceSets {
+    forge {
+        compileClasspath += sourceSets.main.output
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+}
+
+def slf4j = "org.slf4j:slf4j-api:${slf4j_version}"
+
+dependencies {
+    compileOnly slf4j
+    compileOnly("net.neoforged.fancymodloader:loader:${fml_version}") { transitive = false }
+    compileOnly("cpw.mods:securejarhandler:${securejarhandler_version}") { transitive = false }
+    forgeCompileOnly slf4j
+    forgeCompileOnly("net.minecraftforge:fmlloader:${forge_loader_version}") { transitive = false }
+    forgeCompileOnly("net.minecraftforge:forgespi:${forge_spi_version}") { transitive = false }
+}
+
+// The same sources against every other loader version the jar has to run on; the classes are thrown away.
+"${fml_checked},${modern_fml_version},${modern_fml_checked}".split(',').each { fml ->
+    def suffix = fml.replace('.', '_')
+    def classpath = configurations.detachedConfiguration(
+            ["net.neoforged.fancymodloader:loader:${fml}@jar", "cpw.mods:securejarhandler:${securejarhandler_version}@jar", slf4j].collect { dependencies.create(it) } as Dependency[])
+    def check = tasks.register("compileAgainstFml${suffix}", JavaCompile) {
+        group = 'verification'
+        source = sourceSets.main.java
+        it.classpath = files(classpath)
+        destinationDirectory = layout.buildDirectory.dir("checked/${suffix}")
+        javaCompiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }
+    }
+    tasks.named('check') { dependsOn check }
+}
+
+tasks.named('jar', Jar) {
+    archiveBaseName = "${mod_id}-launch"
+    from sourceSets.forge.output
+}
+
+configurations {
+    launchArtifact { canBeConsumed = true; canBeResolved = false }
+}
+
+artifacts {
+    launchArtifact tasks.named('jar')
+}
+
+// The loader's metadata asks for Java 21 or 25; only its class files are read here.
+['compileClasspath', 'forgeCompileClasspath'].each {
+    configurations.named(it) { attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 25) }
+}

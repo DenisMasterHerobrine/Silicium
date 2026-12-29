@@ -1,183 +1,81 @@
+import groovy.json.JsonOutput
+
 plugins {
-    id 'java-library'
-    id 'maven-publish'
-    id 'idea'
-    id 'net.neoforged.moddev' version '2.0.148'
+    id 'base'
 }
 
 version = mod_version
 group = mod_group_id
 
-repositories {
-    mavenLocal()
+// "1.21.1-neoforge", ...: one mod jar each. -Psilicium.targets=a,b builds a jar with only those (for tests).
+def all = gradle.ext.siliciumTargets.collectMany { minecraft, loaders -> loaders.collect { "${minecraft}-${it}".toString() } }
+def licenseName = "LICENSE_${mod_id}".toString()
+def wanted = providers.gradleProperty('silicium.targets').getOrNull()
+def targets = wanted == null ? all : all.findAll { it in wanted.split(',') }
+
+configurations {
+    launchJar { canBeConsumed = false; canBeResolved = true }
 }
 
-base {
-    archivesName = mod_id
-}
-
-java.toolchain.languageVersion = JavaLanguageVersion.of(21)
-
-neoForge {
-    version = project.neo_version
-
-    runs {
-        client {
-            client()
-
-            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
-        }
-
-        server {
-            server()
-            programArgument '--nogui'
-            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
-        }
-
-        gameTestServer {
-            type = "gameTestServer"
-            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
-        }
-
-        benchClient {
-            client()
-            systemProperty 'neoforge.enableGameTest', 'false'
-            gameDirectory = project.file((project.findProperty('silicium.benchDir') ?: 'run-bench').toString())
-            jvmArguments.addAll benchHeapArgs()
-            benchProperties().each { key, value -> systemProperty key, value }
-            disableIdeRun()
-        }
-
-        benchServer {
-            server()
-            systemProperty 'neoforge.enableGameTest', 'false'
-            programArgument '--nogui'
-            gameDirectory = project.file((project.findProperty('silicium.benchServerDir') ?: 'run-bench-server').toString())
-            jvmArguments.addAll benchHeapArgs()
-            benchProperties().each { key, value -> systemProperty key, value }
-            disableIdeRun()
-        }
-
-        data {
-            data()
-
-            programArguments.addAll '--mod', project.mod_id, '--all', '--output', file('src/generated/resources/').getAbsolutePath(), '--existing', file('src/main/resources/').getAbsolutePath()
-        }
-
-        configureEach {
-            systemProperty 'forge.logging.markers', 'REGISTRIES'
-
-            logLevel = name.startsWith('bench') ? org.slf4j.event.Level.INFO : org.slf4j.event.Level.DEBUG
-        }
-    }
-
-    mods {
-        "${mod_id}" {
-            sourceSet(sourceSets.main)
-        }
-    }
-}
-
-def benchHeapArgs() {
-    def xmx = (project.findProperty('silicium.benchXmx') ?: '6G').toString()
-    def extra = (project.findProperty('silicium.jvmArgs') ?: '').toString().split(' ').findAll { !it.isBlank() }
-    def regionSize = project.findProperty('silicium.regionSize')
-    if (regionSize != null) {
-        extra += '-XX:G1HeapRegionSize=' + regionSize
-    }
-    if ((project.findProperty('silicium.nmt') ?: 'false').toString().toBoolean()) {
-        extra += '-XX:NativeMemoryTracking=summary'
-    }
-    if ((project.findProperty('silicium.fixedHeap') ?: 'false').toString().toBoolean()) {
-        return ['-Xms' + xmx, '-Xmx' + xmx, '-XX:+AlwaysPreTouch'] + extra
-    }
-    // -Xms must not exceed -Xmx when testing small heaps
-    def megabytes = xmx.toUpperCase().endsWith('G') ? (xmx[0..-2] as BigDecimal) * 1024 : (xmx.replaceAll('[^0-9]', '') as BigDecimal)
-    return ['-Xms' + (megabytes < 1024 ? xmx : '1G'), '-Xmx' + xmx] + extra
-}
-
-def benchProperties() {
-    def properties = [
-            'silicium.benchmark'         : 'true',
-            'silicium.benchmark.exit'    : 'true',
-            'silicium.benchmark.heapdump': (project.findProperty('silicium.heapdump') ?: 'false').toString(),
-            'silicium.benchmark.selftest': (project.findProperty('silicium.selftest') ?: 'true').toString(),
-            'silicium.benchmark.nmt'     : (project.findProperty('silicium.nmt') ?: 'false').toString(),
-            'silicium.disableAll'        : (project.findProperty('silicium.baseline') ?: 'false').toString(),
-            'production'                  : 'true',
-    ]
-    ['play', 'label', 'settleSeconds', 'peakProbe', 'heapdumpAt', 'heapdumpPhase', 'jfr', 'keepJfr', 'reload'].each { name ->
-        def value = project.findProperty('silicium.' + name)
-        if (value != null) {
-            properties['silicium.benchmark.' + name] = value.toString()
-        }
-    }
-    def lowRamMode = project.findProperty('silicium.lowRamMode')
-    if (lowRamMode != null) {
-        properties['silicium.memory.lowRamMode'] = lowRamMode.toString()
-    }
-    return properties
-}
-
-sourceSets.main.resources { srcDir 'src/generated/resources' }
-
-// Development runs do not read nested jars: the coremod jar is copied into the run's mods folder instead
 dependencies {
-    jarJar(project(':coremod'))
+    launchJar project(path: ':launch', configuration: 'launchArtifact')
 }
 
-def installCoremod(String taskName, String gameDir) {
-    return tasks.register(taskName, Copy) {
-        from(project(':coremod').tasks.named('jar'))
-        into(project.file(gameDir + '/mods'))
-        rename { 'silicium-coremod.jar' }
+// What Fabric reads of the universal jar: it loads the one nested mod whose Minecraft version matches.
+def universalFiles = tasks.register('universalFiles') {
+    def dir = layout.buildDirectory.dir('generated/universal')
+    def list = targets.join('\n') + '\n'
+    def fabric = JsonOutput.prettyPrint(JsonOutput.toJson([
+            schemaVersion: 1,
+            id           : "${mod_id}-universal".toString(),
+            version      : mod_version,
+            name         : "${mod_name} (universal jar)".toString(),
+            description  : 'Holds one version of Silicium for every supported Minecraft version.',
+            authors      : [mod_authors],
+            license      : mod_license,
+            environment  : '*',
+            jars         : targets.findAll { it.endsWith('-fabric') }.collect { [file: "META-INF/silicium/${it}.jar".toString()] },
+            depends      : [minecraft: targets.findAll { it.endsWith('-fabric') }.collect { it.replace('-fabric', '') }],
+            custom       : [modmenu: [badges: ['library'], parent: mod_id]]
+    ])) + '\n'
+    inputs.property 'list', list
+    inputs.property 'fabric', fabric
+    outputs.dir dir
+    doLast {
+        def root = dir.get().asFile
+        new File(root, 'META-INF/silicium').mkdirs()
+        new File(root, 'META-INF/silicium/targets.txt').text = list
+        new File(root, 'fabric.mod.json').text = fabric
     }
 }
 
-def installClientCoremod = installCoremod('installClientCoremod', 'run')
-def installBenchCoremod = installCoremod('installBenchCoremod', (findProperty('silicium.benchDir') ?: 'run-bench').toString())
-def installBenchServerCoremod = installCoremod('installBenchServerCoremod', (findProperty('silicium.benchServerDir') ?: 'run-bench-server').toString())
-tasks.matching { it.name == 'runClient' }.configureEach { dependsOn installClientCoremod }
-tasks.matching { it.name == 'runBenchClient' }.configureEach { dependsOn installBenchCoremod }
-tasks.matching { it.name == 'runBenchServer' }.configureEach { dependsOn installBenchServerCoremod }
+tasks.register('universalJar', Jar) {
+    group = 'build'
+    description = 'Builds the jar to publish: the launch component and one mod jar for every Minecraft version and loader.'
+    archiveBaseName = mod_id
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
 
-var generateModMetadata = tasks.register("generateModMetadata", ProcessResources) {
-    var replaceProperties = [minecraft_version      : minecraft_version,
-                             minecraft_version_range: minecraft_version_range,
-                             neo_version            : neo_version,
-                             neo_version_range      : neo_version_range,
-                             loader_version_range   : loader_version_range,
-                             mod_id                 : mod_id,
-                             mod_name               : mod_name,
-                             mod_license            : mod_license,
-                             mod_version            : mod_version,
-                             mod_authors            : mod_authors,
-                             mod_description        : mod_description]
-    inputs.properties replaceProperties
-    expand replaceProperties
-    from "src/main/templates"
-    into "build/generated/sources/modMetadata"
+    def launchFiles = configurations.launchJar
+    dependsOn launchFiles
+    from({ launchFiles.collect { zipTree(it) } }) { exclude 'META-INF/MANIFEST.MF' }
+    from universalFiles
+    from(file('LICENSE.txt')) { rename { licenseName } }
+    manifest {
+        attributes('Automatic-Module-Name': 'dev.denismasterherobrine.silicium.launch', 'Implementation-Title': 'Silicium', 'Implementation-Version': mod_version)
+    }
 }
 
-sourceSets.main.resources.srcDir generateModMetadata
-neoForge.ideSyncTask generateModMetadata
-
-publishing {
-    publications {
-        register('mavenJava', MavenPublication) {
-            from components.java
+targets.each { target ->
+    def modJar = configurations.create("modJar_${target}") { canBeConsumed = false; canBeResolved = true }
+    dependencies.add(modJar.name, dependencies.project(path: ":mod:${target}", configuration: 'modArtifact'))
+    tasks.named('universalJar', Jar) {
+        from(modJar) {
+            into 'META-INF/silicium'
+            rename { "${target}.jar" }
         }
     }
-    repositories {
-        maven {
-            url "file://${project.projectDir}/repo"
-        }
-    }
 }
 
-idea {
-    module {
-        downloadSources = true
-        downloadJavadoc = true
-    }
-}
+tasks.named('assemble') { dependsOn 'universalJar' }

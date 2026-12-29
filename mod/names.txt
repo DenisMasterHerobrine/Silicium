@@ -1,0 +1,36 @@
+# Game classes and members Silicium names in strings (bytecode checks, reflection): class, then its fields and methods.
+# Turned into the names of the running game for Fabric and Forge 1.20.1 (see platform/Names).
+com/mojang/blaze3d/platform/NativeImage pixels size useStbFree untrack
+net/minecraft/client/renderer/texture/SpriteContents
+net/minecraft/client/renderer/texture/TextureAtlas upload
+net/minecraft/client/renderer/texture/SpriteLoader loadAndStitch stitch
+net/minecraft/client/resources/model/ModelBakery unbakedCache topLevelModels modelResources bakedCache bakedTopLevelModels getModel
+net/minecraft/client/resources/model/ModelBakery$ModelBakerImpl getTopLevelModel
+net/minecraft/client/resources/model/ModelBaker
+net/minecraft/client/resources/model/AtlasSet
+net/minecraft/client/resources/model/AtlasSet$StitchResult
+net/minecraft/client/resources/model/AtlasManager
+net/minecraft/client/resources/model/Material
+net/minecraft/client/resources/model/sprite/AtlasManager
+net/minecraft/client/resources/model/sprite/MaterialBaker
+net/minecraft/client/renderer/texture/SpriteLoader$Preparations
+net/minecraft/client/resources/model/ModelManager bakedRegistry modelGroups
+net/minecraft/client/resources/model/BlockStateModelLoader
+net/minecraft/client/resources/model/SimpleBakedModel$Builder
+net/minecraft/client/renderer/block/model/FaceBakery
+net/minecraft/client/renderer/block/model/BlockModel
+net/minecraft/client/renderer/block/model/BakedQuad vertices tintIndex direction sprite shade lightEmission
+net/minecraft/world/item/crafting/Ingredient itemStacks stackingIds getItems getStackingIds
+net/minecraft/client/model/geom/ModelPart$Polygon vertices
+net/minecraft/client/model/geom/ModelPart$Vertex
+net/minecraft/world/item/ItemStack
+net/minecraft/world/phys/shapes/BooleanOp
+net/minecraft/core/IdMapper tToId idToT nextId getId
+net/minecraft/core/component/DataComponentMap
+net/minecraft/core/component/PatchedDataComponentMap
+net/minecraft/world/level/block/state/StateDefinition
+net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase cache
+net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase$Cache solidRender propagatesSkylightDown lightBlock occlusionShapes collisionShape largeCollisionShape faceSturdy isCollisionShapeFullBlock
+net/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplateManager structureRepository
+net/minecraft/util/datafix/DataFixers
+net/minecraft/util/datafix/DataFixTypes

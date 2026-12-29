@@ -1,0 +1,53 @@
+plugins {
+    id 'java-library'
+    id 'idea'
+}
+
+def mcVersion = stonecutter.current.version
+def obfuscated = stonecutter.eval(mcVersion, '<26.1')
+apply plugin: obfuscated ? 'net.fabricmc.fabric-loom-remap' : 'net.fabricmc.fabric-loom'
+apply from: rootProject.file('mod/common.gradle')
+
+repositories {
+    maven { url = 'https://maven.fabricmc.net/' }
+}
+
+def widener = rootProject.file("mod/versions/${stonecutter.current.project}/silicium.accesswidener")
+
+dependencies {
+    minecraft "com.mojang:minecraft:${mcVersion}"
+    if (obfuscated) {
+        mappings loom.officialMojangMappings()
+        modImplementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
+    } else {
+        implementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
+    }
+}
+
+loom {
+    accessWidenerPath = widener
+    runs {
+        configureEach { runDir = '../../../' + "run-fabric-${mcVersion}" }
+        benchClient {
+            client()
+            runDir = '../../../' + (findProperty('silicium.benchDir') ?: "run-bench-fabric-${mcVersion}")
+            vmArgs siliciumBench.heapArgs()
+            siliciumBench.flags().each { key, value -> property key, value }
+        }
+        benchServer {
+            server()
+            runDir = '../../../' + (findProperty('silicium.benchServerDir') ?: "run-bench-server-fabric-${mcVersion}")
+            vmArgs siliciumBench.heapArgs()
+            siliciumBench.flags().each { key, value -> property key, value }
+        }
+    }
+}
+
+tasks.named('processResources') { from(widener) }
+
+if (obfuscated) {
+    // Known once Loom has set up the game, after this script.
+    afterEvaluate { siliciumMappings.set(loom.mappingConfiguration.tinyMappings.toFile()) }
+}
+
+artifacts { modArtifact tasks.named(obfuscated ? 'remapJar' : 'jar') }

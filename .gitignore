@@ -20,12 +20,10 @@ hs_err_pid*
 # Common working directory
 run
 
-# Memory benchmark working directories (contain third-party mod jars)
-run-bench
-run-bench-server
-run-bench-heavy
-run-bench-aoa
-run-bench-mini
-run-bench-aoa2
-run-bench-aoa2-server
+# Working directories of the other Minecraft versions
+run-*
+run-bench-*
+
 /docs/
+/checks/
+/workspace/

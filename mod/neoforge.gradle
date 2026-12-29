@@ -1,0 +1,91 @@
+plugins {
+    id 'java-library'
+    id 'idea'
+    id 'net.neoforged.moddev'
+}
+
+apply from: rootProject.file('mod/common.gradle')
+
+def minecraft = stonecutter.current.version
+def modLauncher = stonecutter.eval(minecraft, '<1.21.9')
+def bench = { String name, String fallback -> rootProject.file((findProperty(name) ?: fallback).toString()) }
+def own = minecraft == '1.21.1' ? '' : "-${minecraft}"
+
+// Empty on purpose: the runs that load the universal jar like a player's game does (silicium.smokeDir holds its game folders).
+sourceSets { prodtest }
+def smokeDir = { String side -> new File((findProperty('silicium.smokeDir') ?: rootProject.file('run-smoke')).toString(), "${stonecutter.current.project}-${side}") }
+
+neoForge {
+    version = project.neo_version
+
+    runs {
+        client {
+            client()
+            gameDirectory = rootProject.file("run${own}")
+        }
+        server {
+            server()
+            gameDirectory = rootProject.file("run${own}")
+            programArgument '--nogui'
+        }
+        benchClient {
+            client()
+            gameDirectory = bench('silicium.benchDir', "run-bench${own}")
+        }
+        benchServer {
+            server()
+            gameDirectory = bench('silicium.benchServerDir', "run-bench-server${own}")
+            programArgument '--nogui'
+        }
+        prodClient {
+            client()
+            sourceSet = sourceSets.prodtest
+            loadedMods = []
+            gameDirectory = smokeDir('client')
+        }
+        prodServer {
+            server()
+            sourceSet = sourceSets.prodtest
+            loadedMods = []
+            gameDirectory = smokeDir('server')
+            programArgument '--nogui'
+        }
+        configureEach {
+            if (name.startsWith('bench') || name.startsWith('prod')) {
+                systemProperty 'neoforge.enableGameTest', 'false'
+                jvmArguments.addAll siliciumBench.heapArgs()
+                siliciumBench.flags().each { key, value -> systemProperty key, value }
+                disableIdeRun()
+            }
+            systemProperty 'forge.logging.markers', 'REGISTRIES'
+            logLevel = name.startsWith('bench') || name.startsWith('prod') ? org.slf4j.event.Level.INFO : org.slf4j.event.Level.DEBUG
+        }
+    }
+
+    mods {
+        "${mod_id}" { sourceSet(sourceSets.main) }
+    }
+}
+
+neoForge.addModdingDependenciesTo(sourceSets.prodtest)
+neoForge.ideSyncTask tasks.named('generateModMetadata')
+
+// The class transformer needs ModLauncher. Development runs do not read nested jars: it is copied into the run's mods folder.
+if (modLauncher) {
+    dependencies { jarJar(project(':coremod')) }
+    neoForge.runs.matching { !it.name.startsWith('prod') }.all { run ->
+        def install = tasks.register("installCoremod${run.name.capitalize()}", Copy) {
+            from(project(':coremod').tasks.named('jar'))
+            into(run.gameDirectory.dir('mods'))
+            rename { 'silicium-coremod.jar' }
+        }
+        tasks.matching { it.name == "run${run.name.capitalize()}".toString() }.configureEach { dependsOn install }
+    }
+}
+
+artifacts { modArtifact tasks.named('jar') }
+
+idea.module {
+    downloadSources = true
+    downloadJavadoc = true
+}

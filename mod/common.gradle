@@ -1,0 +1,154 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+
+// Shared by neoforge.gradle, forge.gradle and fabric.gradle; applied to every target's project (mod/versions/<target>).
+def shared = rootProject.layout.projectDirectory.dir('mod')
+def minecraft = stonecutter.current.version
+def loader = stonecutter.current.project.substring(minecraft.length() + 1)
+
+version = mod_version
+group = mod_group_id
+
+base.archivesName = "${mod_id}-${minecraft}-${loader}"
+java.toolchain.languageVersion = JavaLanguageVersion.of(java_version as int)
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xmaxerrs', '2000', '-Xlint:-removal', '-Xlint:-deprecation']
+}
+
+['neoforge', 'forge', 'fabric'].each { stonecutter.constants.put(it, it == loader) }
+// compat: the modules for other mods, written for their Minecraft 1.21.1 versions. bakery: the loader keeps the model bakery of
+// 1.21.1. models: baked models are kept by location, one per block state. quads: quads hold their vertices in an int array.
+stonecutter.constants.put('compat', minecraft == '1.21.1' && loader == 'neoforge')
+stonecutter.constants.put('bakery', minecraft == '1.21.1' && loader == 'neoforge')
+// bakeryref: the loader keeps the finished model bakery only to hand it out.
+stonecutter.constants.put('bakeryref', loader == 'forge' || loader == 'neoforge' && minecraft != '1.21.1')
+stonecutter.constants.put('models', minecraft == '1.21.1')
+stonecutter.constants.put('quads', stonecutter.eval(minecraft, '<1.21.5'))
+// prune: asset pruning. recipesync: the server's recipes reach the client, as a copy (since 1.21.2 only for mods that ask the loader for them).
+stonecutter.constants.put('prune', minecraft == '1.21.1' && loader == 'neoforge' || stonecutter.eval(minecraft, '>=1.21.4'))
+stonecutter.constants.put('recipesync', minecraft == '1.21.1' || loader == 'neoforge' || stonecutter.eval(minecraft, '>=1.21.11'))
+
+// coremod: silicium-coremod changes classes through ModLauncher. lambdas: the mod does it itself, as the last step of class loading.
+stonecutter.constants.put('coremod', loader == 'neoforge' && stonecutter.eval(minecraft, '<1.21.9'))
+stonecutter.constants.put('lambdas', loader == 'fabric' || loader == 'neoforge' && stonecutter.eval(minecraft, '>=1.21.9'))
+
+// Renamed in 1.21.11.
+stonecutter.replacements.string(stonecutter.eval(minecraft, '>=1.21.11')) { replace('ResourceLocation', 'Identifier') }
+stonecutter.replacements.string(stonecutter.eval(minecraft, '>=1.21.11')) { replace('net.minecraft.Util;', 'net.minecraft.util.Util;') }
+stonecutter.replacements.string(stonecutter.eval(minecraft, '>=1.21.11')) { replace('net.minecraft.world.level.GameRules', 'net.minecraft.world.level.gamerules.GameRules') }
+// Moved in 1.20.5.
+stonecutter.replacements.string(stonecutter.eval(minecraft, '<1.20.5')) { replace('net.minecraft.world.level.chunk.status.ChunkStatus', 'net.minecraft.world.level.chunk.ChunkStatus') }
+stonecutter.replacements.string(loader == 'forge') { replace('net.neoforged.neoforge.client', 'net.minecraftforge.client') }
+stonecutter.replacements.string(loader == 'forge') { replace('net.neoforged.fml', 'net.minecraftforge.fml') }
+stonecutter.replacements.string(loader == 'forge') { replace('net.neoforged.neoforgespi', 'net.minecraftforge.forgespi') }
+stonecutter.replacements.string(loader == 'forge') { replace('net/neoforged/fml', 'net/minecraftforge/fml') }
+stonecutter.replacements.string(loader == 'forge') { replace('net/neoforged/neoforgespi', 'net/minecraftforge/forgespi') }
+
+apply from: shared.file('features.gradle')
+
+configurations {
+    modArtifact { canBeConsumed = true; canBeResolved = false }
+}
+
+ext.siliciumProperties = [
+        mod_id                 : mod_id,
+        mod_name               : mod_name,
+        mod_license            : mod_license,
+        mod_version            : mod_version,
+        mod_authors            : mod_authors,
+        mod_description        : mod_description,
+        minecraft_version      : minecraft_version,
+        minecraft_version_range: minecraft_version_range,
+        neo_version_range      : findProperty('neo_version_range') ?: '',
+        loader_version_range   : findProperty('loader_version_range') ?: '',
+        java_version           : java_version,
+        fabric_loader_minimum  : '0.16.0'
+]
+
+def metadata = [neoforge: 'META-INF/neoforge.mods.toml', forge: 'META-INF/mods.toml', fabric: 'fabric.mod.json'][loader]
+def generateModMetadata = tasks.register('generateModMetadata', ProcessResources) {
+    def values = project.ext.siliciumProperties
+    inputs.properties values
+    // Forge 1.20.1 shows a warning screen for mods without pack.mcmeta. Fabric names one of the mods in the universal jar, rarely
+    // the right one, whenever any two mods do not fit together: their names say so, and Mod Menu gets the plain name.
+    from(shared.dir('src/main/templates')) { include([metadata] + (loader == 'forge' ? ['pack.mcmeta'] : loader == 'fabric' ? ['assets/**'] : [])) }
+    expand values
+    into layout.buildDirectory.dir('generated/sources/modMetadata')
+}
+
+// The mixin config of this target: without the mixins that do not apply to it.
+def generateMixinConfig = tasks.register('generateMixinConfig') {
+    def source = shared.file('src/main/resources/silicium.mixins.json').asFile
+    def target = layout.buildDirectory.file('generated/sources/mixinConfig/silicium.mixins.json')
+    def left = project.ext.siliciumMixinsLeftOut
+    def level = "JAVA_${java_version as int >= 25 ? 21 : java_version}".toString()
+    def refmap = project.ext.has('siliciumRefmap') ? project.ext.siliciumRefmap : null
+    inputs.file source
+    inputs.property 'leftOut', left
+    inputs.property 'level', level
+    inputs.property 'refmap', refmap ?: ''
+    outputs.file target
+    doLast {
+        def config = new JsonSlurper().parse(source)
+        config.compatibilityLevel = level
+        if (refmap != null) {
+            config.refmap = refmap
+        }
+        ['mixins', 'client', 'server'].each { side ->
+            if (config[side] != null) {
+                config[side] = config[side].findAll { name -> !left.any { it.endsWith('*') ? name.startsWith(it[0..-2]) : it == name } }
+            }
+        }
+        target.get().asFile.text = JsonOutput.prettyPrint(JsonOutput.toJson(config)) + '\n'
+    }
+}
+
+sourceSets.main.resources.srcDir generateModMetadata
+sourceSets.main.resources.srcDir generateMixinConfig.map { it.outputs.files.singleFile.parentFile }
+
+tasks.named('processResources') {
+    dependsOn generateMixinConfig
+    def generated = layout.buildDirectory.dir('generated/sources/mixinConfig').get().asFile.toPath()
+    filesMatching('silicium.mixins.json') { if (!it.file.toPath().startsWith(generated)) it.exclude() }
+}
+
+// Every mixin of this target against the game's classes.
+configurations { mixinCheck }
+dependencies { mixinCheck project(':checks') }
+def checkMixins = tasks.register('checkMixins', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('classes')
+    classpath = configurations.mixinCheck
+    mainClass = 'dev.denismasterherobrine.silicium.checks.MixinCheck'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    def config = layout.buildDirectory.file('generated/sources/mixinConfig/silicium.mixins.json').get().asFile
+    def compiled = sourceSets.main.java.classesDirectory.get().asFile
+    def game = sourceSets.main.compileClasspath
+    inputs.files game
+    argumentProviders.add({ [config.path, compiled.path, game.asPath] } as CommandLineArgumentProvider)
+}
+tasks.named('check') { dependsOn checkMixins }
+
+// The running game's names for mod/names.txt. mappings is set by the scripts of the loaders that rename the game.
+ext.siliciumMappings = objects.fileProperty()
+def nameTable = tasks.register('nameTable', JavaExec) {
+    classpath = configurations.mixinCheck
+    mainClass = 'dev.denismasterherobrine.silicium.checks.NameTable'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    def names = shared.file('names.txt').asFile
+    def sources = shared.dir('src/main/java').asFile
+    def mappings = project.ext.siliciumMappings
+    def target = layout.buildDirectory.dir('generated/sources/names')
+    inputs.file names
+    inputs.dir sources
+    inputs.files(mappings).optional()
+    outputs.dir target
+    argumentProviders.add({ [names.path, sources.path, mappings.present ? mappings.get().asFile.path : '-', target.get().file('silicium-names.txt').asFile.path] } as CommandLineArgumentProvider)
+}
+sourceSets.main.resources.srcDir nameTable
+
+def licenseName = "LICENSE_${mod_id}".toString()
+tasks.withType(Jar).configureEach {
+    from(rootProject.file('LICENSE.txt')) { rename { licenseName } }
+}

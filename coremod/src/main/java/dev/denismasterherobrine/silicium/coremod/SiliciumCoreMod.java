@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import net.neoforged.fml.loading.LoadingModList;
 import net.neoforged.neoforgespi.coremod.ICoreMod;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,7 +15,7 @@ import org.slf4j.LoggerFactory;
 public final class SiliciumCoreMod implements ICoreMod {
     static final Logger LOGGER = LoggerFactory.getLogger("Silicium");
     private static final int GAME_LAMBDA_MIN = 10;
-    private static final int MOD_LAMBDA_MIN = 1;
+    private static final int MOD_LAMBDA_MIN = 4;
 
     @Override
     public Iterable<? extends ITransformer<?>> getTransformers() {
@@ -36,6 +37,13 @@ public final class SiliciumCoreMod implements ICoreMod {
         if ("DEDICATED_SERVER".equals(dist())) {
             // Client only: recomputing frames on a dedicated server could load client classes.
             String summary = "off on dedicated servers (class frames would be recomputed against client-only classes)";
+            CoremodState.publish(Set.of(), Set.of(), 0, summary);
+            LOGGER.info("[Silicium] Class transformer: {}", summary);
+            return List.of();
+        }
+        if (LoadingModList.get().getModFileById("silicium") == null) {
+            // NeoForge drops all mods if one cannot be loaded, but not this jar: changed classes would miss Silicium's.
+            String summary = "off: Silicium itself is not loaded, the mod loader found errors";
             CoremodState.publish(Set.of(), Set.of(), 0, summary);
             LOGGER.info("[Silicium] Class transformer: {}", summary);
             return List.of();

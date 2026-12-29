@@ -1,0 +1,88 @@
+plugins {
+    id 'java-library'
+    id 'idea'
+    id 'net.neoforged.moddev.legacyforge'
+}
+
+ext.siliciumRefmap = 'silicium.refmap.json'
+apply from: rootProject.file('mod/common.gradle')
+
+def minecraft = stonecutter.current.version
+def bench = { String name, String fallback -> rootProject.file((findProperty(name) ?: fallback).toString()) }
+
+repositories { mavenCentral() }
+
+// Empty on purpose: the runs that load the universal jar like a player's game does (silicium.smokeDir holds its game folders).
+sourceSets { prodtest }
+def smokeDir = { String side -> new File((findProperty('silicium.smokeDir') ?: rootProject.file('run-smoke')).toString(), "${stonecutter.current.project}-${side}") }
+
+legacyForge {
+    version = project.forge_version
+
+    runs {
+        client {
+            client()
+            gameDirectory = rootProject.file("run-forge-${minecraft}")
+        }
+        server {
+            server()
+            gameDirectory = rootProject.file("run-forge-${minecraft}")
+            programArgument '--nogui'
+        }
+        benchClient {
+            client()
+            gameDirectory = bench('silicium.benchDir', "run-bench-forge-${minecraft}")
+        }
+        benchServer {
+            server()
+            gameDirectory = bench('silicium.benchServerDir', "run-bench-server-forge-${minecraft}")
+            programArgument '--nogui'
+        }
+        prodClient {
+            client()
+            sourceSet = sourceSets.prodtest
+            loadedMods = []
+            gameDirectory = smokeDir('client')
+        }
+        prodServer {
+            server()
+            sourceSet = sourceSets.prodtest
+            loadedMods = []
+            gameDirectory = smokeDir('server')
+            programArgument '--nogui'
+        }
+        configureEach {
+            if (name.startsWith('bench') || name.startsWith('prod')) {
+                jvmArguments.addAll siliciumBench.heapArgs()
+                siliciumBench.flags().each { key, value -> systemProperty key, value }
+                disableIdeRun()
+            }
+            logLevel = org.slf4j.event.Level.INFO
+        }
+    }
+
+    mods {
+        "${mod_id}" { sourceSet(sourceSets.main) }
+    }
+}
+
+legacyForge.addModdingDependenciesTo(sourceSets.prodtest)
+
+mixin {
+    add sourceSets.main, 'silicium.refmap.json'
+    config 'silicium.mixins.json'
+}
+
+dependencies {
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    // Forge 1.20.1 does not bring MixinExtras.
+    compileOnly(annotationProcessor("io.github.llamalad7:mixinextras-common:${mixinextras_version}"))
+    implementation(jarJar("io.github.llamalad7:mixinextras-forge:${mixinextras_version}"))
+}
+
+tasks.named('jar') { manifest.attributes('MixinConfigs': 'silicium.mixins.json') }
+
+siliciumMappings.set(layout.buildDirectory.file('moddev/artifacts/namedToIntermediate.tsrg'))
+tasks.named('nameTable') { dependsOn 'createMinecraftArtifacts' }
+
+artifacts { modArtifact tasks.named('reobfJar') }
